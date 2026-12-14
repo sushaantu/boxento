@@ -652,6 +652,12 @@ export const rssProxy = onRequest(
   }
 );
 
+// Frankfurter first; the second base returns the same response shape and is only tried if the first fails.
+const CURRENCY_API_BASES = [
+  "https://api.frankfurter.app",
+  "https://allratestoday.com/api/compat/frankfurter",
+];
+
 // Proxy for currency exchange rates using Frankfurter API (completely free, no key needed)
 // Centralizes currency data so users don't need their own API keys
 export const currencyProxy = onRequest(
@@ -669,24 +675,37 @@ export const currencyProxy = onRequest(
       const base = (req.query.base as string) || "USD";
       const symbols = req.query.symbols as string; // Optional: comma-separated list
 
-      // Build the Frankfurter API URL
-      let apiUrl = `https://api.frankfurter.app/latest?from=${base}`;
+      // Build the query; Frankfurter first, then a fallback with the same response shape
+      let query = `latest?from=${base}`;
       if (symbols) {
-        apiUrl += `&to=${symbols}`;
+        query += `&to=${symbols}`;
       }
 
-      const response = await fetch(apiUrl, {
-        headers: {
-          "Accept": "application/json",
-          "User-Agent": "Boxento/1.0"
+      let data: { base: string; date: string; rates: Record<string, number> } | undefined;
+      let lastError: unknown;
+      for (const apiBase of CURRENCY_API_BASES) {
+        try {
+          const response = await fetch(`${apiBase}/${query}`, {
+            headers: {
+              "Accept": "application/json",
+              "User-Agent": "Boxento/1.0"
+            }
+          });
+
+          if (!response.ok) {
+            throw new Error(`Currency API error (${apiBase}): ${response.status}`);
+          }
+
+          data = await response.json();
+          break;
+        } catch (error) {
+          lastError = error;
         }
-      });
-
-      if (!response.ok) {
-        throw new Error(`Frankfurter API error: ${response.status}`);
       }
 
-      const data = await response.json();
+      if (!data) {
+        throw lastError;
+      }
 
       // Transform to match Open Exchange Rates format for compatibility
       const transformedData = {
